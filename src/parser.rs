@@ -70,6 +70,7 @@ pub enum Query {
     CreateIndex(Spanned<CreateIndexStatement>),
     Explain(Spanned<SelectStatement>),
     Info(Spanned<SelectStatement>), // Could use Query
+    Insert(Spanned<Insert>),
 }
 
 impl Query {
@@ -544,6 +545,44 @@ fn info_parser<'src>() -> impl SqlParser<'src, SelectStatement> {
     just("info").padded().ignore_then(selectstmt_parser())
 }
 
+#[derive(Debug, PartialEq, Clone)]
+pub struct Insert {
+    pub table: Spanned<String>,
+    pub values: Spanned<Vec<Spanned<String>>>,
+}
+
+fn insert_parser<'src>() -> impl SqlParser<'src, Insert> {
+    let string = text::ident()
+        .repeated()
+        .to_slice()
+        .delimited_by(just('"'), just('"'))
+        .padded();
+
+    let value = text::int(10)
+        .map(|s: &str| s.into())
+        .or(string.map(|s: &str| format!("{s:?}")))
+        .map_with(Spanned::new);
+
+    let values = value
+        .separated_by(just(','))
+        .collect::<Vec<_>>()
+        .delimited_by(just('('), just(')'))
+        .map_with(Spanned::new);
+
+    just("insert into")
+        .padded()
+        .ignore_then(ident_parser())
+        .then_ignore(just("values").padded())
+        .then(values)
+        .map(
+            |(table, values): (Spanned<String>, Spanned<Vec<Spanned<String>>>)| Insert {
+                table,
+                values,
+            },
+        )
+        .map_with(Spanned::new)
+}
+
 fn parser<'src>() -> impl SqlParser<'src, Query> {
     choice((
         selectstmt_parser().map(Query::Select),
@@ -551,6 +590,7 @@ fn parser<'src>() -> impl SqlParser<'src, Query> {
         createindexstmt_parser().map(Query::CreateIndex),
         explain_parser().map(Query::Explain),
         info_parser().map(Query::Info),
+        insert_parser().map(Query::Insert),
     ))
     .then_ignore(just(";").or_not())
     .then_ignore(end())
@@ -673,6 +713,21 @@ mod tests {
                 columns: vec!["x".into(), "y".into()],
             })),
         );
+    }
+
+    #[test]
+    fn test_insert_query() {
+        check(
+            "insert into table values (1,\"a\",2);",
+            Query::Insert(Spanned::empty(Insert {
+                table: Spanned::empty("table".into()),
+                values: Spanned::empty(vec![
+                    Spanned::empty("1".into()),
+                    Spanned::empty("\"a\"".into()),
+                    Spanned::empty("2".into()),
+                ]),
+            })),
+        )
     }
 
     #[test]

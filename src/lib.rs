@@ -6,7 +6,7 @@ pub mod tables;
 
 use crate::{
     parser::{
-        CreateIndexStatement, Expression, From, Query, Select, SelectStatement, Spanned,
+        CreateIndexStatement, Expression, From, Insert, Query, Select, SelectStatement, Spanned,
         WhereStatement,
     },
     tables::{
@@ -35,6 +35,7 @@ pub enum ErrorKind {
     DuplicateColumn(Vec<Spanned<Column>>),
     ColumnNotFound(Column), // TODO: could add spanned here
     UnhandledSerial(usize),
+    UnhandledValue(String),
     PageRead { index: usize, offset: usize },
     WrongPageType(u8),
     PageFull,
@@ -87,6 +88,9 @@ impl SqliteError {
                 .with_message("Not found")
                 .with_label(label(format!("Column \"{column}\" not found"))),
             ErrorKind::UnhandledSerial(n) => report.with_message(format!("Wrong serial: {n}")),
+            ErrorKind::UnhandledValue(string) => report
+                .with_message("Unandled value")
+                .with_label(label(format!("Can't format {string:?}"))),
             ErrorKind::PageRead { index, offset } => {
                 report.with_message(format!("Failed to read page {index} at offset {offset}"))
             }
@@ -897,6 +901,8 @@ impl Sqlite {
             table = Table::Limit(limit);
         }
 
+        println!("{table:#?}");
+
         Ok(table)
     }
 
@@ -914,16 +920,8 @@ impl Sqlite {
                 let table = self.query_builder(select_statement)?;
                 println!("{table:#?}");
 
-                // Returns empty table
-                let schema = Schema {
-                    names: vec![],
-                    name: None,
-                    columns: vec![],
-                    primary: vec![],
-                };
-                let btree = BTreePageBuilder::new(schema).build()?;
-
-                Ok(Table::BTreePage(btree))
+                let empty = BTreePageBuilder::empty();
+                Ok(Table::BTreePage(empty))
             }
             Query::Info(select_statement) => {
                 let _ = self.execute(Spanned {
@@ -945,6 +943,36 @@ impl Sqlite {
                 println!("# rows: {count}");
 
                 Ok(table)
+            }
+            Query::Insert(insert) => {
+                let Insert { table, values } = &*insert;
+
+                let mut vs = Vec::with_capacity(values.len());
+                for value in values.iter() {
+                    let value = if let Some(v) = value.strip_prefix("\"")
+                        && let Some(v) = v.strip_suffix("\"")
+                    {
+                        Value::Text(v)
+                    } else if value.as_str() == "null" {
+                        Value::Null
+                    } else if let Ok(n) = value.parse::<i64>() {
+                        Value::Integer(n as u64)
+                    } else {
+                        return Err(SqliteError {
+                            kind: ErrorKind::UnhandledValue(value.to_string()),
+                            span: value.span.clone(),
+                        });
+                    };
+
+                    vs.push(value);
+                }
+
+                let mut table = self.table(&table)?;
+
+                table.insert(vs)?;
+
+                let empty = BTreePageBuilder::empty();
+                Ok(Table::BTreePage(empty))
             }
         }
     }

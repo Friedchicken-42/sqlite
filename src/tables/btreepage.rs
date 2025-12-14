@@ -545,6 +545,19 @@ impl BTreePageBuilder {
         }
     }
 
+    pub fn empty<'db>() -> BTreePage<'db> {
+        let schema = Schema {
+            names: vec![],
+            name: None,
+            columns: vec![],
+            primary: vec![],
+        };
+
+        BTreePageBuilder::new(schema)
+            .build()
+            .expect("`build` should not errors after `new`")
+    }
+
     pub fn build<'db>(self) -> Result<BTreePage<'db>> {
         let page_type = match self.is_index {
             false => PageType::TableLeaf,
@@ -647,15 +660,16 @@ impl<'db> BTreePage<'db> {
     // IndexInterior -> pointer + values (sorted)
     #[allow(clippy::identity_op)]
     pub fn insert(&mut self, mut values: Vec<Value>) -> Result<()> {
-        match self.storage.first().r#type()? {
-            PageType::IndexLeaf | PageType::IndexInterior => {
-                for i in self.schema.primary.iter().rev() {
-                    let v = values.remove(*i);
-                    values.insert(0, v);
-                }
-            }
-            _ => {}
-        };
+        // Sort key, then others for indexes
+        // match self.storage.first().r#type()? {
+        //     PageType::IndexLeaf | PageType::IndexInterior => {
+        //         for i in self.schema.primary.iter().rev() {
+        //             let v = values.remove(*i);
+        //             values.insert(0, v);
+        //         }
+        //     }
+        //     _ => {}
+        // };
 
         self.check_schema(&values)?;
 
